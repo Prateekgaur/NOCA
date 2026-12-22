@@ -93,6 +93,13 @@ func (i RemoteServiceInstaller) stopLegacyLinuxReplacement(ctx context.Context, 
 		if err := i.stopLinuxServices(ctx, client, stage); err != nil {
 			return true, fmt.Errorf("stop legacy controllers in %s before replacement: %w", stage, err)
 		}
+		// A non-secure install can replace a systemd-managed deployment. Retire
+		// its boot registration here, without changing ordinary service stops.
+		unit := secureLinuxUnit(stage)
+		command := "if [ -f " + shellQuote("/etc/systemd/system/"+unit) + " ]; then sudo -n systemctl disable " + shellQuote(unit) + "; fi"
+		if _, err := i.runCommand()(ctx, client, command); err != nil {
+			return true, fmt.Errorf("disable controller unit %s before replacement: %w", unit, err)
+		}
 	}
 	return len(stages) > 0, nil
 }
