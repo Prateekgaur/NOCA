@@ -314,6 +314,13 @@ func TestGatewayStartIgnoresExternalRegistrationsAndCreatesManagedGateway(t *tes
 	if !containsString(joined, "gateway add https://127.0.0.1:18080 --local --name noca-owned") {
 		t.Fatalf("managed registration not created: %#v", joined)
 	}
+	// Regression for issue #129: `noca gateway start` must not change the user's
+	// active OpenShell registration. Only an explicit `noca gateway select` may.
+	for _, args := range fake.argsHistory {
+		if len(args) >= 2 && args[0] == "gateway" && args[1] == "select" {
+			t.Fatalf("gateway start must not run `gateway select`; got %#v", args)
+		}
+	}
 	if len(saved) == 0 || saved[len(saved)-1].Ownership != managedgateway.OwnershipOwned {
 		t.Fatalf("saved manifests = %#v", saved)
 	}
@@ -332,7 +339,6 @@ func TestGatewayStartReusesOnlyManagedManifest(t *testing.T) {
 	gatewayServiceManager = func() managedGatewayService { return service }
 	fake := &fakeGatewayRuntime{results: []openshell.Result{
 		{Stdout: `[{"name":"nemoclaw","endpoint":"https://127.0.0.1:8080","active":true},{"name":"noca-owned","endpoint":"https://127.0.0.1:18080","active":false}]`},
-		{},
 		{Stdout: `{"status":"connected","authentication":{"status":"authenticated"},"version":"0.1.4"}`},
 	}}
 	resolveGatewayRuntime = func(io.Writer) (gatewayCommandRunner, error) { return fake, nil }
@@ -343,9 +349,10 @@ func TestGatewayStartReusesOnlyManagedManifest(t *testing.T) {
 	if service.newCalls != 0 || service.startCalls != 1 {
 		t.Fatalf("service calls: new=%d start=%d", service.newCalls, service.startCalls)
 	}
+	// Regression for issue #129: `noca gateway start` must not run `gateway select`.
+	// The user's active OpenShell registration is preserved across restarts.
 	want := [][]string{
 		{"gateway", "list", "--output", "json"},
-		{"gateway", "select", "noca-owned"},
 		{"--gateway", "noca-owned", "--gateway-endpoint", "https://127.0.0.1:18080", "status", "--output", "json"},
 	}
 	if !reflect.DeepEqual(fake.argsHistory, want) {

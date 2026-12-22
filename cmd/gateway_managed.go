@@ -197,8 +197,11 @@ func ensureRegistration(ctx context.Context, rt managedRuntime, m *managedgatewa
 	if err := saveGatewayManifest(*m); err != nil {
 		return err
 	}
-	_, err = rt.Run(ctx, "gateway", "select", m.Name)
-	return err
+	// Intentionally do not run `gateway select` here. Per docs/cli-protocol-spec.md,
+	// status, info, stop, and sandbox operations bind to the managed manifest rather
+	// than the user's active OpenShell registration. Selecting on every start would
+	// silently overwrite whatever gateway the user has set with their own OpenShell CLI.
+	return nil
 }
 
 func listGatewayRegistrations(ctx context.Context, rt gatewayCommandRunner) ([]gatewayRegistration, error) {
@@ -292,6 +295,11 @@ func selectManagedGateway(ctx context.Context, stdout io.Writer, name string) er
 		return err
 	}
 	if err := ensureRegistration(ctx, rt, &m); err != nil {
+		return err
+	}
+	// Explicit `noca gateway select <name>` is the only path that should change the
+	// user's active OpenShell registration. `noca gateway start` must not.
+	if _, err := rt.Run(ctx, "gateway", "select", m.Name); err != nil {
 		return err
 	}
 	if wantJSON() {
