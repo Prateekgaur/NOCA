@@ -955,10 +955,27 @@ func runNoVNCTunnel(ctx context.Context, opts noVNCTunnelOptions) error {
 	defer func() {
 		_ = ln.Close()
 	}()
-	go func() {
-		<-ctx.Done()
+	if err := serveNoVNCTunnel(ctx, client, ln, opts.RemotePort); err != nil {
+		return fmt.Errorf("noVNC SSH tunnel to %s: %w", sshEndpoint(record), err)
+	}
+	return nil
+}
+
+func serveNoVNCTunnel(ctx context.Context, client *ssh.Client, ln net.Listener, remotePort int) error {
+	stopCancel := context.AfterFunc(ctx, func() {
 		_ = ln.Close()
 		_ = client.Close()
+	})
+	defer stopCancel()
+	sshDone := make(chan error, 1)
+	go func() {
+		err := client.Wait()
+		if err == nil {
+			err = errors.New("SSH connection closed")
+		}
+		// Publish the SSH error before waking Accept by closing the listener.
+		sshDone <- err
+		_ = ln.Close()
 	}()
 	for {
 		localConn, err := ln.Accept()
@@ -966,9 +983,14 @@ func runNoVNCTunnel(ctx context.Context, opts noVNCTunnelOptions) error {
 			if ctx.Err() != nil {
 				return nil
 			}
+			select {
+			case sshErr := <-sshDone:
+				return fmt.Errorf("SSH connection closed: %w", sshErr)
+			default:
+			}
 			return fmt.Errorf("accept noVNC tunnel connection: %w", err)
 		}
-		go handleNoVNCTunnelConnection(client, localConn, opts.RemotePort)
+		go handleNoVNCTunnelConnection(client, localConn, remotePort)
 	}
 }
 
