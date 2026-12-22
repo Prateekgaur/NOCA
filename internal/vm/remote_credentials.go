@@ -28,6 +28,12 @@ func secureLinuxLaunchCommand(stage string) string {
 	return "sudo -n systemctl start " + shellQuote(secureLinuxUnit(stage))
 }
 
+func secureLinuxInstallUnitCommand(stage string) string {
+	unit := secureLinuxUnit(stage)
+	// Enable without starting: host setup must finish before the launcher runs.
+	return "sudo -n install -m 0644 -- " + shellQuote(path.Join(stage, unit)) + " " + shellQuote("/etc/systemd/system/"+unit) + " && sudo -n systemctl daemon-reload && sudo -n systemctl enable " + shellQuote(unit)
+}
+
 func (i RemoteServiceInstaller) runCredentialInput(ctx context.Context, client sshClient, script string, value []byte) error {
 	if i.RunInput != nil {
 		return i.RunInput(ctx, client, script, value)
@@ -110,12 +116,14 @@ exec bash ./run_executables.sh
 	quote := func(value string) string { return strconv.Quote(strings.ReplaceAll(value, "%", "%%")) }
 	// The package launcher backgrounds its controllers and exits. Track the
 	// entire cgroup so systemd keeps those children alive after launcher exit.
-	unit := fmt.Sprintf("[Unit]\nDescription=NOCA services with encrypted credentials\nAfter=network.target\n[Service]\nType=simple\nExitType=cgroup\nUser=%s\nWorkingDirectory=%s\nLoadCredentialEncrypted=noca-tls-key:%s\nExecStart=/bin/sh %s\nRestart=on-failure\nUMask=0077\n[Install]\nWantedBy=multi-user.target\n", opts.Connection.Username, stage, encrypted, quote(launcherPath))
+	// Space retries while the desktop session starts to avoid exhausting
+	// systemd's default start limit before the session bus becomes available.
+	unit := fmt.Sprintf("[Unit]\nDescription=NOCA services with encrypted credentials\nAfter=network.target\n[Service]\nType=simple\nExitType=cgroup\nUser=%s\nWorkingDirectory=%s\nLoadCredentialEncrypted=noca-tls-key:%s\nExecStart=/bin/sh %s\nRestart=on-failure\nRestartSec=5s\nUMask=0077\n[Install]\nWantedBy=multi-user.target\n", opts.Connection.Username, stage, encrypted, quote(launcherPath))
 	unitPath := path.Join(stage, secureLinuxUnit(stage))
 	if err := i.uploadText()(ctx, client, unitPath, unit, 0o600); err != nil {
 		return err
 	}
-	install := "sudo -n install -m 0644 -- " + shellQuote(unitPath) + " " + shellQuote("/etc/systemd/system/"+secureLinuxUnit(stage)) + " && sudo -n systemctl daemon-reload"
+	install := secureLinuxInstallUnitCommand(stage)
 	if _, err := i.runCommand()(ctx, client, install); err != nil {
 		return fmt.Errorf("install credential service unit: %w", err)
 	}

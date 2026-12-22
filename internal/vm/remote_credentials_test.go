@@ -149,3 +149,38 @@ func assertUnsafeVerifierFilesRejected(t *testing.T, ctx context.Context, i Remo
 		t.Fatal("followed a linked parent directory")
 	}
 }
+
+func TestSecureLinuxInstallEnablesBootStartup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	for _, failure := range []string{"", "install", "daemon-reload", "enable"} {
+		t.Run("failure="+failure, func(t *testing.T) { testSecureLinuxBootInstall(t, failure) })
+	}
+}
+
+func testSecureLinuxBootInstall(t *testing.T, failure string) {
+	t.Helper()
+	stage := linuxServiceInstallRoot + "/0.0.1"
+	unit := secureLinuxUnit(stage)
+	// Record shell operations without changing the host; inject failures at each step.
+	fixture := `
+sudo() { shift; "$@"; }
+install() { echo install; [ "$FAIL_AT" != install ]; }
+systemctl() { echo "$*"; [ "$FAIL_AT" != "$1" ]; }
+`
+	cmd := exec.Command("sh", "-c", fixture+secureLinuxInstallUnitCommand(stage))
+	cmd.Env = append(os.Environ(), "FAIL_AT="+failure)
+	raw, err := cmd.CombinedOutput()
+	output := string(raw)
+	want := "install\ndaemon-reload\nenable " + unit + "\n"
+	switch failure {
+	case "install":
+		want = "install\n"
+	case "daemon-reload":
+		want = "install\ndaemon-reload\n"
+	}
+	if output != want || (err != nil) != (failure != "") {
+		t.Fatalf("failure=%q: commands=%q, err=%v; want commands=%q", failure, output, err, want)
+	}
+}

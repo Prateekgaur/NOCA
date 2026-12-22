@@ -46,13 +46,14 @@ func testSecureReplacementSelection(t *testing.T, current string) {
 	if !attempted || len(inspected) != len(want) {
 		t.Fatalf("inspection mismatch: %v", inspected)
 	}
-	for _, unit := range want {
-		if !strings.Contains(stop, shellQuote(unit)) {
-			t.Fatalf("missing unit %s in stop command", unit)
-		}
+	for index, unit := range want {
+		want[index] = shellQuote(unit)
 	}
-	if strings.Contains(stop, "--no-block") {
-		t.Fatal("stop must wait for systemd")
+	if !strings.HasPrefix(stop, "set -eu\nsudo -n systemctl stop "+strings.Join(want, " ")+"\n") {
+		t.Fatal("stop must wait for exactly the selected units")
+	}
+	if !strings.HasSuffix(stop, "\nsudo -n systemctl disable "+strings.Join(want, " ")) {
+		t.Fatal("replaced units must not start again at boot")
 	}
 }
 
@@ -95,7 +96,7 @@ func TestSecureReplacementStopScriptWaitsAndRejectsFailedStops(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fixture")
 	}
-	for _, scenario := range []string{"success", "stop-failure", "still-active"} {
+	for _, scenario := range []string{"success", "stop-failure", "still-active", "disable-failure"} {
 		t.Run(scenario, func(t *testing.T) { testSecureStopScript(t, scenario) })
 	}
 }
@@ -113,6 +114,11 @@ stop)
 show)
  test -f "$STOP_DONE" || exit 2
  if [ "$STOP_CASE" = still-active ]; then echo active; else echo inactive; fi
+ ;;
+disable)
+ touch "$STOP_DONE.disable-attempted"
+ test -f "$STOP_DONE" || exit 2
+ [ "$STOP_CASE" != disable-failure ] || exit 4
  ;;
 esac
 `
@@ -137,6 +143,11 @@ esac
 	attempted, err := installer.stopSecureLinuxReplacement(t.Context(), &fakeSSHClient{}, linuxARM64ServicePlatform, linuxServiceInstallRoot+"/dev-1.2.3", nil)
 	if !attempted || (err != nil) != (scenario != "success") {
 		t.Fatalf("scenario %s attempted=%v err=%v", scenario, attempted, err)
+	}
+	_, disableErr := os.Stat(filepath.Join(directory, "stopped.disable-attempted"))
+	wantDisable := scenario == "success" || scenario == "disable-failure"
+	if (disableErr == nil) != wantDisable {
+		t.Fatalf("scenario %s: unexpected boot disable attempt: %v", scenario, disableErr)
 	}
 }
 

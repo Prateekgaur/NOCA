@@ -131,7 +131,7 @@ func cleanupLiveCredentialDeployment(t *testing.T, stage, unit, version string) 
 		log, _ := exec.Command("sudo", "-n", "journalctl", "--unit", unit, "-n", "12", "--no-pager").CombinedOutput()
 		t.Log("synthetic unit diagnostics:", string(log))
 	}
-	_ = exec.Command("sudo", "-n", "systemctl", "stop", unit).Run()
+	_ = exec.Command("sudo", "-n", "systemctl", "disable", "--now", unit).Run()
 	_ = exec.Command("sudo", "-n", "rm", "-f", "/etc/systemd/system/"+unit).Run()
 	_ = exec.Command("sudo", "-n", "systemctl", "daemon-reload").Run()
 	_ = os.RemoveAll(stage)
